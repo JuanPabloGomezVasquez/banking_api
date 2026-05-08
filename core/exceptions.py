@@ -51,6 +51,18 @@ class InvalidAmountError(BankingAPIException):
     status_code = 400
 
 
+class IdempotencyMismatchError(BankingAPIException):
+    error_code = 'IDEMPOTENCY_MISMATCH'
+    default_message = 'Request payload does not match the original request for this idempotency key'
+    status_code = 422
+
+
+class IdempotencyConflictError(BankingAPIException):
+    error_code = 'IDEMPOTENCY_CONFLICT'
+    default_message = 'A request with this idempotency key is currently being processed'
+    status_code = 409
+
+
 def banking_exception_handler(exc, context):
     if isinstance(exc, BankingAPIException):
         return Response(

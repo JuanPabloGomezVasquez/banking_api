@@ -4,7 +4,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.customers.models import Customer
-from core.exceptions import CustomerNotFoundError
+from core.exceptions import BankingAPIException, CustomerNotFoundError
+from core.idempotency import IdempotencyMixin
 from core.pagination import StandardPagination
 from .models import Transaction
 from .serializers import (
@@ -16,18 +17,26 @@ from .serializers import (
 from .services import DepositService, TransferService, WithdrawalService
 
 
-class DepositView(APIView):
+class DepositView(IdempotencyMixin, APIView):
     def post(self, request, account_pk):
-        serializer = DepositRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        cached, record = self._resolve_idempotency(request, 'DEPOSIT')
+        if cached is not None:
+            return cached
 
-        tx = DepositService.execute(
-            account_id=account_pk,
-            amount=serializer.validated_data['amount'],
-        )
+        try:
+            serializer = DepositRequestSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+
+            tx = DepositService.execute(
+                account_id=account_pk,
+                amount=serializer.validated_data['amount'],
+            )
+        except Exception:
+            self._cancel_idempotency(record)
+            raise
 
         account = tx.source_account
-        return Response({
+        response = Response({
             'id': str(tx.id),
             'account_number': account.account_number,
             'amount': str(tx.amount),
@@ -35,21 +44,30 @@ class DepositView(APIView):
             'status': tx.status,
             'created_at': tx.created_at,
         }, status=status.HTTP_200_OK)
+        self._commit_idempotency(record, response)
+        return response
 
 
-class WithdrawalView(APIView):
+class WithdrawalView(IdempotencyMixin, APIView):
     def post(self, request, account_pk):
-        serializer = WithdrawalRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        cached, record = self._resolve_idempotency(request, 'WITHDRAWAL')
+        if cached is not None:
+            return cached
 
-        tx = WithdrawalService.execute(
-            account_id=account_pk,
-            amount=serializer.validated_data['amount'],
-        )
+        try:
+            serializer = WithdrawalRequestSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
 
-        # tx.source_account is cached in-memory from the service (no extra query)
+            tx = WithdrawalService.execute(
+                account_id=account_pk,
+                amount=serializer.validated_data['amount'],
+            )
+        except Exception:
+            self._cancel_idempotency(record)
+            raise
+
         account = tx.source_account
-        return Response({
+        response = Response({
             'id': str(tx.id),
             'account_number': account.account_number,
             'amount': str(tx.amount),
@@ -57,22 +75,32 @@ class WithdrawalView(APIView):
             'status': tx.status,
             'created_at': tx.created_at,
         }, status=status.HTTP_200_OK)
+        self._commit_idempotency(record, response)
+        return response
 
 
-class TransferView(APIView):
+class TransferView(IdempotencyMixin, APIView):
     def post(self, request):
-        serializer = TransferRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        cached, record = self._resolve_idempotency(request, 'TRANSFER')
+        if cached is not None:
+            return cached
 
-        tx = TransferService.execute(
-            source_id=serializer.validated_data['source_account_id'],
-            destination_id=serializer.validated_data['destination_account_id'],
-            amount=serializer.validated_data['amount'],
-        )
+        try:
+            serializer = TransferRequestSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
 
-        source      = tx.source_account
+            tx = TransferService.execute(
+                source_id=serializer.validated_data['source_account_id'],
+                destination_id=serializer.validated_data['destination_account_id'],
+                amount=serializer.validated_data['amount'],
+            )
+        except Exception:
+            self._cancel_idempotency(record)
+            raise
+
+        source = tx.source_account
         destination = tx.destination_account
-        return Response({
+        response = Response({
             'id': str(tx.id),
             'source_account_number': source.account_number,
             'destination_account_number': destination.account_number,
@@ -82,6 +110,8 @@ class TransferView(APIView):
             'status': tx.status,
             'created_at': tx.created_at,
         }, status=status.HTTP_200_OK)
+        self._commit_idempotency(record, response)
+        return response
 
 
 class CustomerWithdrawalsView(ListAPIView):

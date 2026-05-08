@@ -217,6 +217,32 @@ The collection includes collection-level variables:
 
 ---
 
+## Idempotency
+
+Financial operations (`deposit`, `withdraw`, `transfer`) support an optional `Idempotency-Key` header to prevent duplicate execution on network retries.
+
+```http
+POST /api/v1/accounts/{id}/withdraw/
+Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
+Content-Type: application/json
+
+{"amount": "500.00"}
+```
+
+**Behavior:**
+
+| Scenario | Result |
+|---|---|
+| First request with key K | Executes operation, caches response for 24 h |
+| Duplicate request (same key + same payload) | Returns cached response — operation is NOT re-executed |
+| Same key + different payload | `422 IDEMPOTENCY_MISMATCH` |
+| Key is in-flight (concurrent duplicate) | `409 IDEMPOTENCY_CONFLICT` |
+| Expired key (> 24 h) | Treated as a new key; operation executes normally |
+| Failed request with key K | Key is deleted; client may retry with the same key |
+| No header | Operation executes normally without deduplication |
+
+---
+
 ## Error Format
 
 All errors follow a consistent structure:
@@ -237,6 +263,8 @@ All errors follow a consistent structure:
 | `ACCOUNT_NOT_FOUND` | 404 | Account does not exist |
 | `ACCOUNT_BLOCKED` | 409 | Account is operationally blocked |
 | `INSUFFICIENT_BALANCE` | 409 | Balance below requested amount |
+| `IDEMPOTENCY_CONFLICT` | 409 | Request with this key is currently being processed |
+| `IDEMPOTENCY_MISMATCH` | 422 | Payload differs from original request for this key |
 | `INTERNAL_ERROR` | 500 | Unexpected server error |
 
 ---

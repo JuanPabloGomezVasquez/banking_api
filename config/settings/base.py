@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     'apps.accounts',
     'apps.transactions',
     'apps.audit',
+    'apps.idempotency',
 ]
 
 MIDDLEWARE = [
